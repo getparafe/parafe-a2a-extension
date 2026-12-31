@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.5.0 (2026-12-31)
+
+Additive. Broker SPEC-005: consent tokens say who is responsible for each agent.
+
+- `ParafeConsentClaims` gains `initiator_principal` and `target_principal` (type `SessionPrincipal`: who the agent acts for in this session, and how strongly that is proven) and `initiator_roles` and `target_roles` (type `AgentRoles`: its provider, its deployer and the accountable party, with a level). An organization that proved its web domain is named by it (`domain`). Checked for shape after the signature: a malformed claim is `InvalidConsentTokenError`. `verifyConsentTokenOnline()` returns them too (`initiatorPrincipal`, `targetPrincipal`, `initiatorRoles`, `targetRoles`).
+- `ScopeRequirement` and `ScopePolicyLike` gain `minimum_principal_level`, `minimum_accountable_level`, `require_deployer`, `allowed_deployers`, `allowed_providers` and `blocked_providers`; `scopeRequirementsFromPolicies()` copies them to the card. Verification with `scopeRequirements` checks the token against them, by the broker's rules (`ScopeViolationError`).
+- `parseAgentCardExtension()` refuses a card where one of these has the wrong type. It keeps a level it doesn't know, because Parafé may add levels.
+
 ## 3.4.0 (2026-10-30)
 
 Additive. Broker SPEC-006: an agent can replace its key (`POST /agents/{id}/rotate-key`). Its keys are numbered (`<agent DID>#keys-N`); the credential names the current one (`kid`), and the DID document lists retired keys after it (in `verificationMethod` only, with `parafe:retiredAt`). **Update before any of your agents rotates:** 3.3 signs receipts as `#keys-1`, which stops counting once the agent has a new key.

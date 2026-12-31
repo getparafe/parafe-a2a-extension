@@ -288,3 +288,74 @@ describe('verifyMessageConsentToken', () => {
     ).rejects.toThrow(ScopeViolationError);
   });
 });
+
+describe('who is responsible for the initiator (broker SPEC-005)', () => {
+  const clinic = { type: 'org', id: 'prf_org_clinic', tier: 'domain_verified', domain: 'clinic.example' };
+  const deployed = { provider: null, deployer: clinic, accountable_party: { role: 'deployer', level: 'domain_verified', ...clinic } };
+  const maker = { source: 'signature', id: 'prf_prov_maker', origin: 'https://maker.example', level: 'verified', status: 'active' };
+  const made = { provider: maker, deployer: null, accountable_party: { role: 'provider', ...maker } };
+  const nobody = { provider: null, deployer: null, accountable_party: { role: null, level: 'none' } };
+  const forClinic = { type: 'org', id: clinic.id, level: 'claimed', method: 'registered', domain: clinic.domain };
+
+  const verify = async (claims: Record<string, unknown>, rule?: Record<string, unknown>) => {
+    const { token, brokerKeys } = await createTestToken(claims);
+    return verifyConsentTokenOffline(token, brokerKeys, rule
+      ? { scopeRequirements: { 'test-scope': { permissions: ['read_data', 'write_data'], minimum_authorization_modality: 'autonomous', ...rule } } }
+      : {});
+  };
+
+  it('returns who the initiator acts for, who is responsible for it, and its web domain', async () => {
+    const claims = await verify({ initiator_principal: forClinic, initiator_roles: deployed });
+    expect(claims.initiator_principal).toEqual(forClinic);
+    expect(claims.initiator_roles?.accountable_party.domain).toBe('clinic.example');
+  });
+
+  it('refuses a claim changed after signing', async () => {
+    const { token, brokerKeys } = await createTestToken({ initiator_roles: deployed });
+    const [h, p, sig] = token.split('.');
+    const forged = Buffer.from(Buffer.from(p!, 'base64url').toString().replace('clinic.example', 'someone.example')).toString('base64url');
+    await expect(verifyConsentTokenOffline(`${h}.${forged}.${sig}`, brokerKeys)).rejects.toThrow(InvalidConsentTokenError);
+  });
+
+  it.each([
+    ['initiator_principal', { type: 'org' }],
+    ['initiator_principal', { level: 'vouched', vouched_by: 'org' }],
+    ['target_principal', 'claimed'],
+    ['initiator_roles', { provider: null, deployer: null }],
+    ['target_roles', { ...deployed, deployer: { ...clinic, domain: ['clinic.example'] } }],
+  ])('refuses a signed %s of the wrong shape', async (claim, value) => {
+    await expect(verify({ [claim]: value })).rejects.toThrow(new RegExp(claim));
+  });
+
+  it.each([
+    ['principal level met', { minimum_principal_level: 'claimed' }, deployed],
+    ['accountable level met', { minimum_accountable_level: 'registered' }, deployed],
+    ['listed deployer', { require_deployer: true, allowed_deployers: [clinic.id] }, deployed],
+    ['listed provider, by origin', { allowed_providers: [maker.origin] }, made],
+    ['listed provider, by ID', { allowed_providers: [maker.id] }, made],
+    ['another provider blocked', { blocked_providers: ['https://other.example'] }, made],
+    ['no provider to block', { blocked_providers: [maker.origin] }, nobody],
+  ])('accepts: %s', async (_name, rule, roles) => {
+    await expect(verify({ initiator_principal: forClinic, initiator_roles: roles }, rule)).resolves.toBeTruthy();
+  });
+
+  it.each([
+    ['principal level too low', { minimum_principal_level: 'approved' }, deployed],
+    ['accountable level too low', { minimum_accountable_level: 'verified' }, deployed],
+    ['nobody accountable', { minimum_accountable_level: 'recognised' }, nobody],
+    ['no deployer', { require_deployer: true }, made],
+    ['another deployer', { allowed_deployers: ['prf_org_other'] }, deployed],
+    ['another provider', { allowed_providers: ['https://other.example'] }, made],
+    ['a provider Parafé no longer accepts', { allowed_providers: [maker.origin] }, { ...nobody, provider: { ...maker, status: 'distrusted' } }],
+    ['blocked provider', { blocked_providers: [maker.origin] }, made],
+    ['a level this version does not know', { minimum_principal_level: 'a_later_level' }, deployed],
+  ])('refuses: %s', async (_name, rule, roles) => {
+    await expect(verify({ initiator_principal: forClinic, initiator_roles: roles }, rule)).rejects.toThrow(ScopeViolationError);
+  });
+
+  it.each([
+    { minimum_principal_level: 'stated' }, { minimum_accountable_level: 'registered' }, { require_deployer: true }, { allowed_providers: ['x'] }, { blocked_providers: ['x'] },
+  ])('refuses a token without the claims when the scope requires %o', async (rule) => {
+    await expect(verify({}, rule)).rejects.toThrow(ScopeViolationError);
+  });
+});

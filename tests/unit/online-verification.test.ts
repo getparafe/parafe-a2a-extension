@@ -18,8 +18,8 @@ import {
 const key = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const EXP = Math.floor(Date.now() / 1000) + 300;
 
-async function token(): Promise<string> {
-  return new SignJWT({ token_type: 'consent', session_id: 'sess_1', target_agent_id: 'prf_agent_shop', permissions: ['create_order'], exclusions: [] })
+async function token(claims: Record<string, unknown> = {}): Promise<string> {
+  return new SignJWT({ token_type: 'consent', session_id: 'sess_1', target_agent_id: 'prf_agent_shop', permissions: ['create_order'], exclusions: [], ...claims })
     .setProtectedHeader({ alg: 'ES256', kid: 'es-1' }).setIssuer('parafe-trust-broker').setIssuedAt().setExpirationTime(EXP)
     .sign(key.privateKey);
 }
@@ -53,6 +53,18 @@ describe('verifyConsentTokenOnline', () => {
     stubBroker(200, ok);
     await verifyConsentTokenOnline(await token(), { brokerUrl: 'https://broker.test', action: 'create_order' });
     expect(requests[0]!.body).not.toHaveProperty('agent_id');
+  });
+
+  it('returns who is responsible for each agent, from a token the broker says is valid', async () => {
+    const roles = { provider: null, deployer: null, accountable_party: { role: null, level: 'none' } };
+    const principal = { type: 'personal', level: 'claimed', method: 'claim' };
+    const check = async (claims: Record<string, unknown>) =>
+      verifyConsentTokenOnline(await token(claims), { brokerUrl: 'https://broker.test', action: 'create_order' });
+    stubBroker(200, { valid: true, permitted: true, action: 'create_order', session_id: 'sess_1' });
+    expect(await check({ initiator_principal: principal, target_roles: roles })).toMatchObject({ initiatorPrincipal: principal, targetRoles: roles });
+    expect(await rejection(check({ initiator_roles: { accountable_party: 'clinic' } }))).toBeInstanceOf(InvalidConsentTokenError);
+    stubBroker(200, { valid: false, permitted: false, action: 'create_order', session_id: 'sess_1' });
+    expect(await check({ initiator_principal: principal })).not.toHaveProperty('initiatorPrincipal');
   });
 
   it('maps each broker refusal code to its error', async () => {
