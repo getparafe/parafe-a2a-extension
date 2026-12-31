@@ -231,6 +231,12 @@ describe('scopeRequirementsFromPolicies (broker scope policies to card scope req
       minimum_identity_assurance: 'claimed',
       minimum_verification_tier: 'email_verified',
       minimum_initiator_proof: 'pop',
+      minimum_principal_level: 'claimed',
+      minimum_accountable_level: 'domain_verified',
+      require_deployer: true,
+      allowed_deployers: ['prf_org_clinic'],
+      allowed_providers: ['https://maker.example'],
+      blocked_providers: [],
       minimum_tenure_days: 7,
       ap2_trusted_issuers: [{ jwk: issuerJwk, kid: 'wallet-1', iss: 'https://wallet.example', name: 'Example Wallet' }],
       description: 'Orders',
@@ -247,6 +253,12 @@ describe('scopeRequirementsFromPolicies (broker scope policies to card scope req
       minimum_identity_assurance: 'claimed',
       minimum_verification_tier: 'email_verified',
       minimum_initiator_proof: 'pop',
+      minimum_principal_level: 'claimed',
+      minimum_accountable_level: 'domain_verified',
+      require_deployer: true,
+      allowed_deployers: ['prf_org_clinic'],
+      allowed_providers: ['https://maker.example'],
+      blocked_providers: [],
       minimum_tenure_days: 7,
       trusted_issuers: [{ name: 'Example Wallet', iss: 'https://wallet.example', kid: 'wallet-1', jkt: await calculateJwkThumbprint(issuerJwk) }],
     });
@@ -265,6 +277,10 @@ describe('scopeRequirementsFromPolicies (broker scope policies to card scope req
     expect(parseAgentCardExtension(card({ minimum_verification_tier: 'gold' }))).toBeNull();
     expect(parseAgentCardExtension(card({ minimum_identity_assurance: 'very' }))).toBeNull();
     expect(parseAgentCardExtension(card({ trusted_issuers: [{ name: 'x' }] }))).toBeNull();
+    expect(parseAgentCardExtension(card({ allowed_deployers: 'prf_org_clinic' }))).toBeNull();
+    expect(parseAgentCardExtension(card({ require_deployer: 'yes' }))).toBeNull();
+    expect(parseAgentCardExtension(card({ minimum_principal_level: 3 }))).toBeNull();
+    expect(parseAgentCardExtension(card({ minimum_principal_level: 'a_later_level' }))).not.toBeNull();
     expect(parseAgentCardExtension(card({ minimum_verification_tier: 'email_verified', trusted_issuers: [{ jkt: 'abc' }] }))).not.toBeNull();
   });
 });

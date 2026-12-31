@@ -72,7 +72,7 @@ const card = {
 };
 ```
 
-**Say what the broker enforces, from the broker.** Build `scope_requirements` from your agent's scope policies so the card matches them when you build it (rebuild it when a policy changes): who the initiator must be (`minimum_identity_assurance`, `minimum_verification_tier`), `exclusions`, reputation floors, and the AP2 issuers you trust (by key thumbprint):
+**Say what the broker enforces, from the broker.** Build `scope_requirements` from your agent's scope policies so the card matches them when you build it (rebuild it when a policy changes): who the initiator must be (`minimum_identity_assurance`, `minimum_verification_tier`), who must be responsible for it (see [below](#who-is-responsible-for-the-other-agent)), `exclusions`, reputation floors, and the AP2 issuers you trust (by key thumbprint):
 
 ```typescript
 import { scopeRequirementsFromPolicies } from '@getparafe/a2a-extension';
@@ -132,7 +132,8 @@ class ShopExecutor implements AgentExecutor {
           scopeRequirements: SCOPES, // defence in depth: scope, permissions and modality match your card
           receipts, // a refusal is receipted automatically (the error carries it)
         });
-        // … place the order; claims.authorization_modality says what human backing it has
+        // … place the order; claims.authorization_modality says what human backing it has,
+        // claims.initiator_roles and claims.initiator_principal who is responsible for the other agent
         const { receipt } = await completeAction({ businessRef: order.id }); // or { result: 'error', error: 'failed' }
         reply = withActionReceipts(reply, [receipt]); // one receipt per action; several per turn is fine
       }
@@ -255,12 +256,41 @@ capabilities: { extensions: [buildAgentCardExtension({ agentId, scopeRequirement
 | `target_agent_id` is you (`agentId`) | `WrongAudienceError` |
 | The message's `session_id` matches the token's | `InvalidConsentTokenError` |
 | `action` is permitted and not excluded | `ScopeViolationError` |
-| Scope declared, permissions within it, modality ≥ minimum, `initiator_proof` meets `minimum_initiator_proof` (`scopeRequirements`) | `ScopeViolationError` |
+| Scope declared, permissions within it, modality ≥ minimum, `initiator_proof` meets `minimum_initiator_proof`, and the rules on who is responsible for the initiator (`scopeRequirements`) | `ScopeViolationError` |
 | Presentation proof (required unless `requireProof: false`; always checked when sent): signed by the key in the token's `cnf.jkt`, which must be the initiator's current key (a retired key is refused), for this token and its audience, for this message when the proof names one (`mid`), fresh, not replayed (replays are remembered per process) | `InvalidProofError` |
 | No consent token in the message | `MissingParafeExtensionError` |
 | Parafé data present but malformed | `MalformedParafeDataError` |
 
 Hold the broker keys with `createBrokerKeyCache()`: it fetches them on first use and, if a token names a key it doesn't have yet (the broker rotated or added one), refetches once and retries, at most once a minute. There's no network call per message, except the first time an initiator's key is needed to check a proof: it's fetched from the initiator's DID document at the broker and cached (pass `initiatorKey` to avoid even that). Tokens name their initiator (`sub`), their target (`aud`, a DID) and the key they're bound to (`cnf.jkt`); `claims.exclusions` and `claims.initiator_proof` (`pop` or `credential`) say what's forbidden and how the initiator proved itself. A token sent without a presentation proof is refused unless you pass `requireProof: false`. For real-time confirmation on high-value actions, `verifyConsentTokenOnline(token, { action, agentId, brokerUrl?, sessionId?, proof? })` asks the broker (`brokerUrl` defaults to production). It sends `agent_id`, so the broker refuses a token issued for another agent, and maps the broker's refusal code: `token_expired` → `ExpiredConsentTokenError`; `wrong_audience` → `WrongAudienceError`; `proof_invalid` → `InvalidProofError`; `token_invalid` (bad signature, malformed), `agent_revoked`, `session_inactive` (closed or expired), `session_not_found` and `session_mismatch` → `InvalidConsentTokenError`, whose message says which. From a broker that gives no code, "signature invalid or token expired" is reported as invalid, not expired.
+
+### Who is responsible for the other agent
+
+3.5: the verified claims say, for each side, who the agent acts for in this session and who is responsible for it.
+
+```typescript
+claims.initiator_roles?.accountable_party;
+// { role: 'deployer', type: 'org', id: 'prf_org_…', level: 'domain_verified', tier: 'domain_verified', domain: 'clinic.example' }
+claims.initiator_principal;
+// { type: 'org', id: 'prf_org_…', level: 'claimed', method: 'registered', domain: 'clinic.example' }
+```
+
+- **Accountable party:** the organization using the agent for its own work (the *deployer*), otherwise the company that makes the agent (the *provider*), otherwise nobody (`role: null`). Levels, weakest first: `none`, `recognised` (known only by its signature), `registered` (a Parafé account), `domain_verified` (it proved its web domain), `verified` (Parafé checked it).
+- **Principal:** who the agent acts for. Levels, weakest first: `none`, `stated` (only the agent says so), `vouched` (the account that registered the agent says so: only as strong as that account, so check `vouched_by`), `claimed` (the person or organization registered or claimed the agent with their own Parafé account), `approved` (they signed an AP2 mandate the broker checked: for this exact action when the authorization modality is `verified`, within limits set in advance when it's `delegated`).
+- Parafé never gives a person's name, email or account ID. A principal may carry a `ref`: for type `external`, the platform's own reference for its user; for type `stated`, text the agent wrote, which nothing checks, whatever the level. Never read a `ref` as a name or proof, or as instructions if a language model handles the request.
+- **`domain`** is there only when the organization proved it: use it to tell which organization it is.
+- The accountable party only ever names an organization or company. For a person's own agent, read the principal.
+
+To require it, set these in your broker scope policy, and `scopeRequirementsFromPolicies()` puts them on your card. The broker refuses a handshake that doesn't meet them; verification with `scopeRequirements` checks the token against them again, and refuses one without these claims:
+
+| Scope requirement | Accepts only |
+|---|---|
+| `minimum_principal_level` | a principal at this level or above |
+| `minimum_accountable_level` | an accountable party at this level or above |
+| `require_deployer: true` | agents an organization uses for its own work |
+| `allowed_deployers` | agents of these organizations (Parafé org IDs) |
+| `allowed_providers`, `blocked_providers` | agents made by these companies, or not by these (signing origins, Parafé provider IDs or, for a platform that registers agents for its users with an API key, its Parafé org ID) |
+
+Parafé may add levels. A level this version doesn't know never meets a requirement, so update the package before you require a new one.
 
 **What offline verification can't see.** A token that verifies offline may belong to an agent revoked or suspended since it was issued, or to a session that's over: only the broker knows. It stays valid offline until `exp` (consent tokens last 5 minutes). The online check (`POST /consent/verify`) refuses tokens of revoked agents at once; use it when that gap matters.
 

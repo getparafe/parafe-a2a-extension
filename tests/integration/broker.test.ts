@@ -59,6 +59,10 @@ import {
   withConsentToken,
   InvalidProofError,
   createActionReceiptSigner,
+  scopeRequirementsFromPolicies,
+  verifyConsentTokenOnline,
+  ScopeViolationError,
+  type ScopePolicyLike,
 } from '../../src/index.js';
 import { decodeJwt } from 'jose';
 
@@ -97,6 +101,15 @@ describeIntegration('integration: key-bound consent tokens (2.1)', () => {
     expect(r.proofVerified).toBe(true);
     expect(r.claims.exclusions).toEqual(['issue_refund']);
     expect(r.claims.initiator_proof).toBe('pop');
+
+    // 3.5: who is responsible for the initiator, from a real token; the card carries the broker's rules.
+    const person = { type: 'personal', level: 'claimed', method: 'registered' };
+    expect(r.claims.initiator_principal).toEqual(person);
+    expect(r.claims.initiator_roles).toEqual({ provider: null, deployer: null, accountable_party: { role: null, level: 'none' } });
+    expect((await verifyConsentTokenOnline(token, { action: 'create_order', agentId: b.agent_id, brokerUrl: BROKER_URL as string })).initiatorPrincipal).toEqual(person);
+    const requiring = async (rule: ScopePolicyLike) => scopeRequirementsFromPolicies({ order: { permissions: ['create_order'], ...rule } });
+    await expect(verifyConsentTokenOffline(token, keys, { scopeRequirements: await requiring({ minimum_principal_level: 'claimed' }) })).resolves.toBeTruthy();
+    await expect(verifyConsentTokenOffline(token, keys, { scopeRequirements: await requiring({ minimum_accountable_level: 'registered' }) })).rejects.toBeInstanceOf(ScopeViolationError);
 
     // Someone who stole the token but not Alex's key can't present it
     const thief = generateKeyPairSync('ed25519');

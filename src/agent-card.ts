@@ -16,6 +16,8 @@ const NUMERIC_FLOORS = [
   'minimum_unique_counterparties',
   'minimum_handshake_success_rate',
 ] as const;
+const RESPONSIBLE_LEVELS = ['minimum_principal_level', 'minimum_accountable_level'] as const;
+const RESPONSIBLE_LISTS = ['allowed_deployers', 'allowed_providers', 'blocked_providers'] as const;
 const ASSURANCES = new Set(['self_registered', 'registered', 'claimed']);
 const TIERS = new Set(['unverified', 'email_verified', 'domain_verified', 'org_verified']);
 
@@ -43,6 +45,14 @@ export async function scopeRequirementsFromPolicies(
     if (policy.minimum_identity_assurance) req.minimum_identity_assurance = policy.minimum_identity_assurance;
     if (policy.minimum_verification_tier) req.minimum_verification_tier = policy.minimum_verification_tier;
     if (policy.minimum_initiator_proof) req.minimum_initiator_proof = policy.minimum_initiator_proof;
+    for (const k of RESPONSIBLE_LEVELS) {
+      if (policy[k]) req[k] = policy[k];
+    }
+    if (policy.require_deployer !== undefined) req.require_deployer = policy.require_deployer;
+    for (const k of RESPONSIBLE_LISTS) {
+      const list = policy[k];
+      if (Array.isArray(list)) req[k] = [...list];
+    }
     for (const k of NUMERIC_FLOORS) {
       const v = policy[k];
       if (typeof v === 'number') req[k] = v;
@@ -153,6 +163,15 @@ export function parseAgentCardExtension(
     if (assurance !== undefined && !ASSURANCES.has(assurance as string)) return null;
     const tier = req['minimum_verification_tier'];
     if (tier !== undefined && !TIERS.has(tier as string)) return null;
+    // A level this version doesn't know is kept, not refused: Parafé may add levels, and the broker enforces them.
+    for (const k of RESPONSIBLE_LEVELS) {
+      if (req[k] !== undefined && typeof req[k] !== 'string') return null;
+    }
+    if (req['require_deployer'] !== undefined && typeof req['require_deployer'] !== 'boolean') return null;
+    for (const k of RESPONSIBLE_LISTS) {
+      const list = req[k];
+      if (list !== undefined && !(Array.isArray(list) && list.every((x) => typeof x === 'string'))) return null;
+    }
     const exclusions = req['exclusions'];
     if (exclusions !== undefined && !Array.isArray(exclusions)) return null;
     const issuers = req['trusted_issuers'];

@@ -34,6 +34,13 @@ export type {
 export type {
   ParafeConsentClaims,
   Parties,
+  PrincipalLevel,
+  SessionPrincipal,
+  AccountableLevel,
+  AgentProvider,
+  AgentDeployer,
+  AccountableParty,
+  AgentRoles,
   VerifyConsentOptions,
   VerifyMessageOptions,
   VerifyOnlineOptions,

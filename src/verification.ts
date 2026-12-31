@@ -21,10 +21,12 @@ import {
 } from './errors.js';
 import type {
   A2AMessageLike,
+  AgentRoles,
   BrokerKeys,
   JsonWebKeyLike,
   ParafeConsentClaims,
   ScopeRequirement,
+  SessionPrincipal,
   VerifyConsentOptions,
   VerifyMessageOptions,
   VerifyOnlineOptions,
@@ -119,6 +121,8 @@ export async function verifyConsentTokenOffline(
       `Expected "exclusions" claim to be an array, got ${typeof claims.exclusions}`
     );
   }
+
+  assertResponsibleShape(claims);
 
   if (checks.agentId !== undefined && claims.target_agent_id !== checks.agentId) {
     throw new WrongAudienceError(checks.agentId, claims.target_agent_id ?? null);
@@ -219,17 +223,16 @@ export async function verifyConsentTokenOnline(
     );
   }
 
-  if (options.agentId !== undefined) {
-    let target: unknown;
-    try {
-      target = decodeJwt(token)['target_agent_id'];
-    } catch {
-      target = undefined;
-    }
-    if (target !== options.agentId) {
-      throw new WrongAudienceError(options.agentId, typeof target === 'string' ? target : null);
-    }
+  let claims: Partial<ParafeConsentClaims> = {};
+  try {
+    claims = decodeJwt(token) as Partial<ParafeConsentClaims>;
+  } catch {
+    // the checks below fail without claims
   }
+  if (options.agentId !== undefined && claims.target_agent_id !== options.agentId) {
+    throw new WrongAudienceError(options.agentId, typeof claims.target_agent_id === 'string' ? claims.target_agent_id : null);
+  }
+  if (body['valid']) assertResponsibleShape(claims);
 
   return {
     valid: body['valid'],
@@ -239,6 +242,13 @@ export async function verifyConsentTokenOnline(
     expiresAt: typeof body['expires_at'] === 'string' ? body['expires_at'] : undefined,
     keyBound: body['key_bound'] === true,
     proofVerified: body['proof_verified'] === true,
+    // The broker just vouched for this token, so its claims are authentic.
+    ...(body['valid'] ? {
+      initiatorPrincipal: claims.initiator_principal,
+      targetPrincipal: claims.target_principal,
+      initiatorRoles: claims.initiator_roles,
+      targetRoles: claims.target_roles,
+    } : {}),
   };
 }
 
@@ -299,6 +309,11 @@ export interface ConsentVerifyResult {
   keyBound?: boolean;
   /** A presentation proof was sent and the broker checked it. */
   proofVerified?: boolean;
+  /** 3.5: who each agent acts for, and who is responsible for it: the token's claims of the same names. */
+  initiatorPrincipal?: SessionPrincipal | undefined;
+  targetPrincipal?: SessionPrincipal | undefined;
+  initiatorRoles?: AgentRoles | undefined;
+  targetRoles?: AgentRoles | undefined;
 }
 
 /** Broker keys that refresh themselves; from createBrokerKeyCache(). */
@@ -629,8 +644,45 @@ function assertPermission(
   }
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** `domain`, `id` and the like are what a caller shows or compares: absent, or a string. */
+const stringsOrAbsent = (o: Record<string, unknown>, keys: string[]) => keys.every((k) => o[k] === undefined || typeof o[k] === 'string');
+
+/** Broker SPEC-005 claims are optional (older tokens have none), but one that is there must have the shape the types promise. */
+function isPrincipal(v: unknown): boolean {
+  if (v === undefined) return true;
+  return isObject(v) && typeof v['level'] === 'string' && stringsOrAbsent(v, ['id', 'domain', 'ref', 'approved_by'])
+    && (v['vouched_by'] === undefined || (isObject(v['vouched_by']) && stringsOrAbsent(v['vouched_by'], ['id', 'domain'])));
+}
+
+function isRoles(v: unknown): boolean {
+  if (v === undefined) return true;
+  const party = (p: unknown, required: string[]) =>
+    isObject(p) && required.every((k) => typeof p[k] === 'string') && stringsOrAbsent(p, ['id', 'domain', 'name', 'origin', 'tier']);
+  return isObject(v) && party(v['accountable_party'], ['level'])
+    && (v['provider'] === null || party(v['provider'], ['level', 'status']))
+    && (v['deployer'] === null || party(v['deployer'], ['id']));
+}
+
+function assertResponsibleShape(claims: Partial<ParafeConsentClaims>): void {
+  for (const side of ['initiator', 'target'] as const) {
+    if (!isPrincipal(claims[`${side}_principal`])) throw new InvalidConsentTokenError(`"${side}_principal" claim is not a session principal`);
+    if (!isRoles(claims[`${side}_roles`])) throw new InvalidConsentTokenError(`"${side}_roles" claim is not a set of agent roles`);
+  }
+}
+
 // Broker B8: 'delegated' (an AP2 open-mandate chain the broker checked) sits between attested and verified.
 const MODALITY_RANK: Record<string, number> = { autonomous: 0, attested: 1, delegated: 2, verified: 3 };
+// Broker SPEC-005 (src/lib/sessionPrincipal.js, src/lib/accountableLevels.js).
+const PRINCIPAL_RANK: Record<string, number> = { none: 0, stated: 1, vouched: 2, claimed: 3, approved: 4 };
+const ACCOUNTABLE_RANK: Record<string, number> = { none: 0, recognised: 1, registered: 2, domain_verified: 3, verified: 4 };
+
+/** False when either level is missing or unknown: a requirement this version can't check isn't met. */
+function levelMeets(rank: Record<string, number>, have: string | undefined, need: string): boolean {
+  const known = (level: string | undefined) => (level !== undefined && Object.prototype.hasOwnProperty.call(rank, level) ? rank[level] : undefined);
+  const [h, n] = [known(have), known(need)];
+  return h !== undefined && n !== undefined && h >= n;
+}
 
 function assertWithinPolicy(
   claims: ParafeConsentClaims,
@@ -657,5 +709,37 @@ function assertWithinPolicy(
   if (scope.minimum_initiator_proof === 'pop' && claims.initiator_proof !== 'pop') {
     throw new ScopeViolationError(claims.scope, claims.permissions,
       `Scope "${claims.scope}" requires the initiator to have proved it holds its key, token says "${String(claims.initiator_proof ?? 'unknown')}".`);
+  }
+  assertResponsible(claims, scope);
+}
+
+/** 3.5: who must be responsible for the initiator, by the same rules as the broker's (checkAccountableRules in its src/routes/handshake.js). */
+function assertResponsible(claims: ParafeConsentClaims, scope: ScopeRequirement): void {
+  const refuse = (why: string): never => {
+    throw new ScopeViolationError(claims.scope, claims.permissions, `Scope "${claims.scope}" ${why}.`);
+  };
+  const principal = claims.initiator_principal;
+  const roles = claims.initiator_roles;
+  if (scope.minimum_principal_level !== undefined && !levelMeets(PRINCIPAL_RANK, principal?.level, scope.minimum_principal_level)) {
+    refuse(`requires principal level "${scope.minimum_principal_level}", token has "${principal?.level ?? 'unknown'}"`);
+  }
+  const provider = roles?.provider;
+  const providerNames = [provider?.id, provider?.origin, provider?.org_id].filter((n): n is string => typeof n === 'string');
+  if (scope.blocked_providers?.length && (!roles || providerNames.some((n) => scope.blocked_providers?.includes(n)))) {
+    refuse(roles ? 'accepts no agents from this provider' : 'blocks some providers, and the token names none');
+  }
+  // Allowed only while Parafé trusts the provider; blocked either way.
+  if (scope.allowed_providers && !(provider?.status === 'active' && providerNames.some((n) => scope.allowed_providers?.includes(n)))) {
+    refuse(`accepts agents only from: ${scope.allowed_providers.join(', ')}`);
+  }
+  const deployer = roles?.deployer;
+  if ((scope.require_deployer || scope.allowed_deployers) && !deployer) {
+    refuse('accepts only agents an organization uses for its own work');
+  }
+  if (scope.allowed_deployers && deployer && !scope.allowed_deployers.includes(deployer.id)) {
+    refuse(`accepts agents only from these organizations: ${scope.allowed_deployers.join(', ')}`);
+  }
+  if (scope.minimum_accountable_level !== undefined && !levelMeets(ACCOUNTABLE_RANK, roles?.accountable_party.level, scope.minimum_accountable_level)) {
+    refuse(`requires an accountable party at level "${scope.minimum_accountable_level}", token has "${roles?.accountable_party.level ?? 'unknown'}"`);
   }
 }
