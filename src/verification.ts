@@ -651,7 +651,7 @@ const stringsOrAbsent = (o: Record<string, unknown>, keys: string[]) => keys.eve
 /** Broker SPEC-005 claims are optional (older tokens have none), but one that is there must have the shape the types promise. */
 function isPrincipal(v: unknown): boolean {
   if (v === undefined) return true;
-  return isObject(v) && typeof v['level'] === 'string' && stringsOrAbsent(v, ['id', 'domain', 'ref', 'approved_by'])
+  return isObject(v) && typeof v['level'] === 'string' && stringsOrAbsent(v, ['id', 'domain', 'ref', 'approved_by', 'authorized_at'])
     && (v['vouched_by'] === undefined || (isObject(v['vouched_by']) && stringsOrAbsent(v['vouched_by'], ['id', 'domain'])));
 }
 
@@ -674,7 +674,9 @@ function assertResponsibleShape(claims: Partial<ParafeConsentClaims>): void {
 // Broker B8: 'delegated' (an AP2 open-mandate chain the broker checked) sits between attested and verified.
 const MODALITY_RANK: Record<string, number> = { autonomous: 0, attested: 1, delegated: 2, verified: 3 };
 // Broker SPEC-005 (src/lib/sessionPrincipal.js, src/lib/accountableLevels.js).
-const PRINCIPAL_RANK: Record<string, number> = { none: 0, stated: 1, vouched: 2, claimed: 3, approved: 4 };
+const PRINCIPAL_RANK: Record<string, number> = {
+  none: 0, stated: 1, vouched: 2, claimed: 3, authorized_password: 4, authorized_2fa: 5, authorized_passkey: 6, approved: 7,
+};
 const ACCOUNTABLE_RANK: Record<string, number> = { none: 0, recognised: 1, registered: 2, domain_verified: 3, verified: 4 };
 
 /** False when either level is missing or unknown: a requirement this version can't check isn't met. */

@@ -269,12 +269,18 @@ export interface Parties {
  * Broker SPEC-005: how strongly it is proven who an agent acts for, weakest first:
  * `none` (nobody named) < `stated` (only the agent says so) < `vouched` (its
  * operator says so: only as strong as the operator) < `claimed` (the person or
- * org registered or claimed the agent with their own Parafé account) < `approved`
- * (they signed an AP2 mandate the broker checked: for this exact action, or for
- * limits set in advance when the modality is `delegated`). Parafé may add levels: treat one you don't know
- * as not meeting your requirement.
+ * org registered or claimed the agent with their own Parafé account) <
+ * `authorized_password` < `authorized_2fa` < `authorized_passkey` (the person
+ * authorized this type of request on Parafé's page, for this one handshake: with a
+ * password, a password and 2FA, or a passkey; the request authorization flow) <
+ * `approved` (they signed an AP2 mandate the broker checked: for this exact action,
+ * or for limits set in advance when the modality is `delegated`). Parafé may add
+ * levels: treat one you don't know as not meeting your requirement.
  */
-export type PrincipalLevel = 'none' | 'stated' | 'vouched' | 'claimed' | 'approved' | (string & {});
+export type PrincipalLevel =
+  | 'none' | 'stated' | 'vouched' | 'claimed'
+  | 'authorized_password' | 'authorized_2fa' | 'authorized_passkey'
+  | 'approved' | (string & {});
 
 /** Broker SPEC-005: who an agent acts for in one session. Never a person's name or account ID; `ref` is not checked. */
 export interface SessionPrincipal {
@@ -293,6 +299,8 @@ export interface SessionPrincipal {
   vouched_by?: { type: string; id?: string; domain?: string };
   /** Level `approved`: what shows it. */
   approved_by?: 'ap2_mandate' | (string & {});
+  /** When the person authorized this request on Parafé's page (ISO 8601), if they did. */
+  authorized_at?: string;
 }
 
 /**
