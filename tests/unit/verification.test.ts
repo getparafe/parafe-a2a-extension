@@ -320,6 +320,7 @@ describe('who is responsible for the initiator (broker SPEC-005)', () => {
   it.each([
     ['initiator_principal', { type: 'org' }],
     ['initiator_principal', { level: 'vouched', vouched_by: 'org' }],
+    ['initiator_principal', { level: 'authorized_2fa', authorized_at: 1798754400 }],
     ['target_principal', 'claimed'],
     ['initiator_roles', { provider: null, deployer: null }],
     ['target_roles', { ...deployed, deployer: { ...clinic, domain: ['clinic.example'] } }],
@@ -355,6 +356,17 @@ describe('who is responsible for the initiator (broker SPEC-005)', () => {
     ['a level this version does not know', { minimum_principal_level: 'a_later_level' }, deployed],
   ])('refuses: %s', async (_name, rule, roles) => {
     await expect(verify({ initiator_principal: forClinic, initiator_roles: roles }, rule)).rejects.toThrow(ScopeViolationError);
+  });
+
+  it('checks how the person authorized the request, weakest first (the request authorization flow)', async () => {
+    const levels = ['none', 'stated', 'vouched', 'claimed', 'authorized_password', 'authorized_2fa', 'authorized_passkey', 'approved'];
+    for (const [i, level] of levels.entries()) {
+      for (const [j, minimum_principal_level] of levels.entries()) {
+        const checked = verify({ initiator_principal: { ...forClinic, level, authorized_at: '2026-12-31T22:00:00.000Z' } }, { minimum_principal_level });
+        if (i >= j) await expect(checked).resolves.toMatchObject({ initiator_principal: { level, authorized_at: '2026-12-31T22:00:00.000Z' } });
+        else await expect(checked, `${level} for ${minimum_principal_level}`).rejects.toThrow(ScopeViolationError);
+      }
+    }
   });
 
   it('an empty block list blocks nobody, not even a token without the claims', async () => {
