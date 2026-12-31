@@ -70,7 +70,11 @@ describeIntegration('integration: key-bound consent tokens (2.1)', () => {
       return res.json() as Promise<Record<string, any>>;
     };
     const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const signup = await post('/auth/signup', { email: `ext-${suffix}@example.com`, password: 'test-password-12345', name: 'Ext Integration' });
+    // An account exists only once its email is verified. A broker started with
+    // PARAFE_TEST_SIGNUP_CODE (staging, local) takes that code for @example.com addresses.
+    const sent = await post('/auth/signup/email-code', { email: `ext-${suffix}@example.com` });
+    const { signup_id } = await post('/auth/signup/verify-email', { challenge_id: sent.challenge_id, code: process.env.PARAFE_TEST_SIGNUP_CODE ?? '000000' });
+    const signup = await post('/auth/signup/password', { signup_id, password: 'test-password-12345', name: 'Ext Integration' });
     const auth = { Authorization: `Bearer ${signup.api_key.key}` };
     const alex = generateKeyPairSync('ed25519');
     const shop = generateKeyPairSync('ed25519');
