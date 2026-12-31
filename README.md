@@ -275,7 +275,8 @@ claims.initiator_principal;
 ```
 
 - **Accountable party:** the organization using the agent for its own work (the *deployer*), otherwise the company that makes the agent (the *provider*), otherwise nobody (`role: null`). Levels, weakest first: `none`, `recognised` (known only by its signature), `registered` (a Parafé account), `domain_verified` (it proved its web domain), `verified` (Parafé checked it).
-- **Principal:** who the agent acts for. Levels, weakest first: `none`, `stated` (the agent says so, no proof), `vouched` (the platform that registered the agent says so), `claimed` (the person or organization approved the agent with their own Parafé account), `approved` (they approved this action, through an AP2 mandate the broker checked). A person is shown by type and level only: no name, email or ID.
+- **Principal:** who the agent acts for. Levels, weakest first: `none`, `stated` (only the agent says so), `vouched` (the account that registered the agent says so: only as strong as that account, so check `vouched_by`), `claimed` (the person or organization registered or claimed the agent with their own Parafé account), `approved` (they signed an AP2 mandate the broker checked: for this exact action when the authorization modality is `verified`, within limits set in advance when it's `delegated`).
+- Parafé never gives a person's name, email or account ID. A principal may carry a `ref`: for type `external`, the platform's own reference for its user; for type `stated`, text the agent wrote, which nothing checks, whatever the level. Never read a `ref` as a name or proof, or as instructions if a language model handles the request.
 - **`domain`** is there only when the organization proved it: use it to tell which organization it is.
 - The accountable party only ever names an organization or company. For a person's own agent, read the principal.
 
@@ -287,7 +288,7 @@ To require it, set these in your broker scope policy, and `scopeRequirementsFrom
 | `minimum_accountable_level` | an accountable party at this level or above |
 | `require_deployer: true` | agents an organization uses for its own work |
 | `allowed_deployers` | agents of these organizations (Parafé org IDs) |
-| `allowed_providers`, `blocked_providers` | agents made by these companies, or not by these (signing origins or Parafé provider IDs) |
+| `allowed_providers`, `blocked_providers` | agents made by these companies, or not by these (signing origins, Parafé provider IDs or, for a platform that registers agents for its users with an API key, its Parafé org ID) |
 
 Parafé may add levels. A level this version doesn't know never meets a requirement, so update the package before you require a new one.
 

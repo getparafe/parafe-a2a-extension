@@ -720,15 +720,16 @@ function assertResponsible(claims: ParafeConsentClaims, scope: ScopeRequirement)
   };
   const principal = claims.initiator_principal;
   const roles = claims.initiator_roles;
-  if (scope.minimum_principal_level && !levelMeets(PRINCIPAL_RANK, principal?.level, scope.minimum_principal_level)) {
+  if (scope.minimum_principal_level !== undefined && !levelMeets(PRINCIPAL_RANK, principal?.level, scope.minimum_principal_level)) {
     refuse(`requires principal level "${scope.minimum_principal_level}", token has "${principal?.level ?? 'unknown'}"`);
   }
-  const provider = roles?.provider?.status === 'active' ? roles.provider : null;
-  const providerNames = [provider?.id, provider?.origin].filter((n): n is string => typeof n === 'string');
-  if (scope.blocked_providers && (!roles || providerNames.some((n) => scope.blocked_providers?.includes(n)))) {
+  const provider = roles?.provider;
+  const providerNames = [provider?.id, provider?.origin, provider?.org_id].filter((n): n is string => typeof n === 'string');
+  if (scope.blocked_providers?.length && (!roles || providerNames.some((n) => scope.blocked_providers?.includes(n)))) {
     refuse(roles ? 'accepts no agents from this provider' : 'blocks some providers, and the token names none');
   }
-  if (scope.allowed_providers && !providerNames.some((n) => scope.allowed_providers?.includes(n))) {
+  // Allowed only while Parafé trusts the provider; blocked either way.
+  if (scope.allowed_providers && !(provider?.status === 'active' && providerNames.some((n) => scope.allowed_providers?.includes(n)))) {
     refuse(`accepts agents only from: ${scope.allowed_providers.join(', ')}`);
   }
   const deployer = roles?.deployer;
@@ -738,7 +739,7 @@ function assertResponsible(claims: ParafeConsentClaims, scope: ScopeRequirement)
   if (scope.allowed_deployers && deployer && !scope.allowed_deployers.includes(deployer.id)) {
     refuse(`accepts agents only from these organizations: ${scope.allowed_deployers.join(', ')}`);
   }
-  if (scope.minimum_accountable_level && !levelMeets(ACCOUNTABLE_RANK, roles?.accountable_party.level, scope.minimum_accountable_level)) {
+  if (scope.minimum_accountable_level !== undefined && !levelMeets(ACCOUNTABLE_RANK, roles?.accountable_party.level, scope.minimum_accountable_level)) {
     refuse(`requires an accountable party at level "${scope.minimum_accountable_level}", token has "${roles?.accountable_party.level ?? 'unknown'}"`);
   }
 }

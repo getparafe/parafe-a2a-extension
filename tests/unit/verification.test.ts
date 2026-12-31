@@ -335,6 +335,7 @@ describe('who is responsible for the initiator (broker SPEC-005)', () => {
     ['listed provider, by ID', { allowed_providers: [maker.id] }, made],
     ['another provider blocked', { blocked_providers: ['https://other.example'] }, made],
     ['no provider to block', { blocked_providers: [maker.origin] }, nobody],
+    ['a platform listed by its org ID', { allowed_providers: ['prf_org_platform'] }, { ...nobody, provider: { source: 'operator', type: 'org', id: 'prf_org_platform', level: 'registered', status: 'active' } }],
   ])('accepts: %s', async (_name, rule, roles) => {
     await expect(verify({ initiator_principal: forClinic, initiator_roles: roles }, rule)).resolves.toBeTruthy();
   });
@@ -348,9 +349,16 @@ describe('who is responsible for the initiator (broker SPEC-005)', () => {
     ['another provider', { allowed_providers: ['https://other.example'] }, made],
     ['a provider Parafé no longer accepts', { allowed_providers: [maker.origin] }, { ...nobody, provider: { ...maker, status: 'distrusted' } }],
     ['blocked provider', { blocked_providers: [maker.origin] }, made],
+    ['blocked provider, by its org ID', { blocked_providers: ['prf_org_maker'] }, { ...made, provider: { ...maker, org_id: 'prf_org_maker' } }],
+    ['blocked provider Parafé no longer accepts', { blocked_providers: [maker.origin] }, { ...nobody, provider: { ...maker, status: 'distrusted' } }],
+    ['an empty level', { minimum_principal_level: '' }, deployed],
     ['a level this version does not know', { minimum_principal_level: 'a_later_level' }, deployed],
   ])('refuses: %s', async (_name, rule, roles) => {
     await expect(verify({ initiator_principal: forClinic, initiator_roles: roles }, rule)).rejects.toThrow(ScopeViolationError);
+  });
+
+  it('an empty block list blocks nobody, not even a token without the claims', async () => {
+    await expect(verify({}, { blocked_providers: [] })).resolves.toBeTruthy();
   });
 
   it.each([
